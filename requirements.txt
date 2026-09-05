@@ -1,0 +1,14 @@
+contourpy==1.3.3
+cycler==0.12.1
+distro==1.9.0
+fonttools==4.64.0
+kiwisolver==1.5.1
+matplotlib==3.11.1
+numpy==2.4.6
+opencv_python @ file:///C:/Users/samue/Documents/Programming/Installations/opencv-python/wheelhouse/opencv_python-4.14.0%2B031876b-cp311-cp311-win_arm64.whl#sha256=d81dbb2cd9c28495d0127a745d9ede6b7426f528d23516e98a2d28b1a1b1a324
+packaging==26.3
+pillow==12.3.0
+pyparsing==3.3.2
+python-dateutil==2.9.0.post0
+scikit-build==0.19.1
+six==1.17.0
