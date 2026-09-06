@@ -9,6 +9,10 @@ from src.board_detection import (
     find_occupied_squares
 )
 
+from src.piece_recognizer import (
+    recognize_piece
+)
+
 def draw_square_edges(board, squares, border_percent=5, min_line_length=5):
     result = board.copy()
 
@@ -155,13 +159,23 @@ for filename in os.listdir(folder):
         corners, _ = find_board_corners(image)
         board = transform_board(image, corners)
         squares = extract_squares(board)
-        occupancy = find_occupied_squares(squares)
+        occupied_squares = find_occupied_squares(squares)
 
-        board = draw_square_edges(board, squares)\
+        board = draw_square_edges(board, squares)
+        board = draw_occupancy(board, occupied_squares)
 
-        board = draw_occupancy(board, occupancy)
+        files = "abcdefgh"
+        ranks = "87654321"
 
-        print(filename)
+        for i in range(0, len(squares)):
+            if(occupied_squares[i]):
+                row = i // 8
+                col = i % 8
+
+                name = files[col] + ranks[row]
+
+                color, piece_type = recognize_piece(squares[i])
+                print(name, ": ", color, piece_type)
 
         cv2.imshow(filename, board)
 

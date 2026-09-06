@@ -366,12 +366,13 @@ def find_occupied_squares(squares, light_brightness=254, dark_brightness=176):
             (light_brightness if parity == 0 else dark_brightness)
         )
 
-        print("Name:", name)
-        print("Brightness Difference:", brightness_difference)
-        print("Compact:", score["compact_score"])
-        print("Center Edge:", score["center_edge_score"])
-        print("Center Difference:", score["center_difference"])
-        print("Occupied:", occupied)
-        print("--------------------------")
+        # Used for tuning the piece detection
+        # print("Name:", name)
+        # print("Brightness Difference:", brightness_difference)
+        # print("Compact:", score["compact_score"])
+        # print("Center Edge:", score["center_edge_score"])
+        # print("Center Difference:", score["center_difference"])
+        # print("Occupied:", occupied)
+        # print("--------------------------")
 
     return occupancy
