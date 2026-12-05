@@ -1,143 +1,9 @@
 import cv2
 import numpy as np
 
-def find_board_corners(image):
-    # Image preprocessing
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    blurred = cv2.GaussianBlur(gray, (9, 9), 0)
+def order_corners(points):
+    points = np.array(points, dtype=np.float32)
 
-    edges = cv2.Canny(blurred, 50, 150)
-
-    contours, _ = cv2.findContours(
-        edges,
-        cv2.RETR_LIST,
-        cv2.CHAIN_APPROX_SIMPLE
-    )
-
-    image_area = image.shape[0] * image.shape[1]
-    candidates = []
-
-    # Isolate potential board contours
-    for contour in contours:
-        area = cv2.contourArea(contour)
-
-        if area < image_area * 0.05:
-            continue
-
-        perimeter = cv2.arcLength(contour, True)
-        approx = cv2.approxPolyDP(contour, 0.02 * perimeter, True)
-
-        # Quadrilateral
-        if len(approx) != 4:
-            continue
-
-        if not cv2.isContourConvex(approx):
-            continue
-
-        points = approx.reshape(4, 2).astype(np.float32)
-        points = order_points(points)
-
-        # Ranks the likelihood of being the outside board contour
-        score = border_score(gray, points)
-
-        # Make our list of candidates
-        candidates.append((score, area, points))
-
-    if not candidates:
-        raise RuntimeError("Could not detect chessboard")
-
-    candidates.sort(key=lambda x: x[0], reverse=True)
-
-    score, area, corners = candidates[0]
-
-    # In case of double borders
-    inner_candidates = []
-
-    for inner_score, inner_area, inner_corners in candidates[1:]:
-        if inner_area >= area * 0.95:
-            continue
-
-        if inner_area <= area * 0.4:
-            continue
-
-        if not is_inside(inner_corners, corners):
-            continue
-
-        inner_candidates.append(
-            (inner_score, inner_area, inner_corners)
-        )
-
-    if inner_candidates:
-        inner_candidates.sort(key=lambda x: x[0], reverse=True)
-
-        inner_score, inner_area, inner_corners = inner_candidates[0]
-
-        if inner_score > score * 0.7:
-            corners = inner_corners
-            score = inner_score
-            area = inner_area
-
-    return corners, draw_debug(image, corners)
-
-
-# Scores the likelyhood of a border being the board border based on contrast
-def border_score(gray, corners):
-    scores = []
-
-    for i in range(4):
-        start = corners[i]
-        end = corners[(i + 1) % 4]
-
-        length = np.linalg.norm(end - start)
-
-        if length == 0:
-            return 0
-
-        direction = (end - start) / length
-        normal = np.array([-direction[1], direction[0]])
-
-        for j in range(int(length)):
-            point = start + direction * j
-
-            distance = 4
-
-            inside = point - normal * distance
-            outside = point + normal * distance
-
-            ix = int(round(inside[0]))
-            iy = int(round(inside[1]))
-            ox = int(round(outside[0]))
-            oy = int(round(outside[1]))
-
-            if (
-                0 <= ix < gray.shape[1] and
-                0 <= iy < gray.shape[0] and
-                0 <= ox < gray.shape[1] and
-                0 <= oy < gray.shape[0]
-            ):
-                difference = abs(
-                    int(gray[iy, ix]) - int(gray[oy, ox])
-                )
-
-                scores.append(difference)
-
-    if not scores:
-        return 0
-
-    return np.mean(scores) / 255
-
-
-def is_inside(inner, outer):
-    polygon = outer.astype(np.float32)
-
-    for point in inner:
-        if cv2.pointPolygonTest(polygon, tuple(point), False) < 0:
-            return False
-
-    return True
-
-
-def order_points(points):
     ordered = np.zeros((4, 2), dtype=np.float32)
 
     sums = points.sum(axis=1)
@@ -150,229 +16,272 @@ def order_points(points):
 
     return ordered
 
-def transform_board(image, corners, size=800):
-    destination = np.array([
-        [0, 0],
-        [size - 1, 0],
-        [size - 1, size - 1],
-        [0, size - 1]
+
+def detect_board_auto(image):
+    height, width = image.shape[:2]
+
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blurred, 50, 150)
+
+    contours, _ = cv2.findContours(
+        edges,
+        cv2.RETR_LIST,
+        cv2.CHAIN_APPROX_SIMPLE
+    )
+
+    image_area = width * height
+    candidates = []
+
+    for contour in contours:
+        perimeter = cv2.arcLength(contour, True)
+        approximation = cv2.approxPolyDP(
+            contour,
+            0.02 * perimeter,
+            True
+        )
+
+        if len(approximation) != 4:
+            continue
+
+        if not cv2.isContourConvex(approximation):
+            continue
+
+        area = cv2.contourArea(approximation)
+
+        if area < image_area * 0.01:
+            continue
+
+        corners = order_corners(approximation.reshape(4, 2))
+
+        top = np.linalg.norm(corners[1] - corners[0])
+        bottom = np.linalg.norm(corners[2] - corners[3])
+        left = np.linalg.norm(corners[3] - corners[0])
+        right = np.linalg.norm(corners[2] - corners[1])
+
+        horizontal_ratio = min(top, bottom) / max(top, bottom)
+        vertical_ratio = min(left, right) / max(left, right)
+
+        shape_score = horizontal_ratio * vertical_ratio
+        score = area * shape_score
+
+        candidates.append((score, corners))
+
+    if not candidates:
+        return None, edges
+
+    candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+
+    return candidates[0][1], edges
+
+
+def detect_board_manual(image):
+    height, width = image.shape[:2]
+
+    square_size = min(width, height) * 0.6
+
+    center_x = width / 2
+    center_y = height / 2
+
+    half = square_size / 2
+
+    points = np.array([
+        [center_x - half, center_y - half],
+        [center_x + half, center_y - half],
+        [center_x + half, center_y + half],
+        [center_x - half, center_y + half]
     ], dtype=np.float32)
 
-    matrix = cv2.getPerspectiveTransform(
-        corners,
-        destination
+    max_width = 1100
+    max_height = 750
+
+    scale = min(
+        max_width / width,
+        max_height / height,
+        1.0
     )
 
-    board = cv2.warpPerspective(
-        image,
-        matrix,
-        (size, size)
+    display_width = int(width * scale)
+    display_height = int(height * scale)
+
+    selected_point = None
+
+    def mouse_callback(event, x, y, flags, parameter):
+        nonlocal selected_point, points
+
+        original_x = x / scale
+        original_y = y / scale
+
+        if event == cv2.EVENT_LBUTTONDOWN:
+            distances = np.linalg.norm(
+                points - [original_x, original_y],
+                axis=1
+            )
+
+            nearest = np.argmin(distances)
+
+            if distances[nearest] < 40:
+                selected_point = nearest
+
+        elif event == cv2.EVENT_MOUSEMOVE:
+            if selected_point is not None:
+                points[selected_point] = [original_x, original_y]
+
+        elif event == cv2.EVENT_LBUTTONUP:
+            selected_point = None
+
+    window_name = "Select Board"
+
+    cv2.namedWindow(window_name)
+    cv2.setMouseCallback(window_name, mouse_callback)
+
+    while True:
+        display = image.copy()
+
+        polygon = points.astype(np.int32)
+
+        cv2.polylines(
+            display,
+            [polygon],
+            True,
+            (0, 255, 0),
+            3
+        )
+
+        for point in points:
+            cv2.circle(
+                display,
+                tuple(point.astype(int)),
+                10,
+                (0, 0, 255),
+                -1
+            )
+
+        display = cv2.resize(
+            display,
+            (display_width, display_height)
+        )
+
+        cv2.imshow(window_name, display)
+
+        key = cv2.waitKey(20) & 0xFF
+
+        if key == 13:
+            break
+
+        if key == 27:
+            cv2.destroyWindow(window_name)
+            return None
+
+        if key == ord("r"):
+            points = np.array([
+                [center_x - half, center_y - half],
+                [center_x + half, center_y - half],
+                [center_x + half, center_y + half],
+                [center_x - half, center_y + half]
+            ], dtype=np.float32)
+
+    cv2.destroyWindow(window_name)
+
+    return order_corners(points)
+
+
+def display_results(image, corners, edges):
+    height, width = image.shape[:2]
+
+    board_display = image.copy()
+    polygon = corners.astype(np.int32)
+
+    cv2.polylines(
+        board_display,
+        [polygon],
+        True,
+        (0, 255, 0),
+        4
     )
 
-    return board
-
-def extract_squares(board):
-    squares = []
-
-    square_size = board.shape[0] // 8
-
-    for row in range(8):
-        for col in range(8):
-            x1 = col * square_size
-            y1 = row * square_size
-            x2 = x1 + square_size
-            y2 = y1 + square_size
-
-            square = board[y1:y2, x1:x2]
-            squares.append(square)
-
-    return squares
-
-def draw_debug(image, corners):
-    debug = image.copy()
-
-    for i, (x, y) in enumerate(corners):
+    for point in polygon:
         cv2.circle(
-            debug,
-            (int(x), int(y)),
-            10,
+            board_display,
+            tuple(point),
+            8,
             (0, 0, 255),
             -1
         )
 
-        cv2.putText(
-            debug,
-            str(i + 1),
-            (int(x) + 10, int(y) - 10),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1,
-            (0, 0, 255),
-            2
-        )
+    corrected_board = apply_perspective_correction(image, corners)
 
-    cv2.polylines(
-        debug,
-        [corners.astype(np.int32)],
-        True,
-        (0, 255, 0),
-        3
+    corrected_display = cv2.resize(
+        corrected_board,
+        (600, 600),
+        interpolation=cv2.INTER_AREA
     )
 
-    return debug
+    max_width = 1100
+    max_height = 750
 
-def square_occupancy(square):
-    gray = cv2.cvtColor(square, cv2.COLOR_BGR2GRAY)
-    gray = gray[8:92, 8:92]
-
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-
-    edges = cv2.Canny(blurred, 50, 120)
-
-    h_kernel = cv2.getStructuringElement(
-        cv2.MORPH_RECT, (15, 1)
+    scale = min(
+        max_width / width,
+        max_height / height,
+        1.0
     )
 
-    v_kernel = cv2.getStructuringElement(
-        cv2.MORPH_RECT, (1, 15)
+    display_width = int(width * scale)
+    display_height = int(height * scale)
+
+    board_display = cv2.resize(
+        board_display,
+        (display_width, display_height)
     )
 
-    horizontal = cv2.morphologyEx(
+    edge_display = cv2.resize(
         edges,
-        cv2.MORPH_OPEN,
-        h_kernel
+        (display_width, display_height)
     )
 
-    vertical = cv2.morphologyEx(
-        edges,
-        cv2.MORPH_OPEN,
-        v_kernel
+    cv2.imshow("Board Detection", board_display)
+    cv2.imshow("Edge Detection", edge_display)
+    cv2.imshow("Perspective Correction", corrected_display)
+
+    key = cv2.waitKey(0) & 0xFF
+    cv2.destroyAllWindows()
+
+    return key
+
+
+def apply_perspective_correction(image, corners):
+    square_size = 80
+    margin = square_size // 2
+    top_margin = square_size * 2.5
+
+    board_size = square_size * 8
+    output_width = board_size + 2 * margin
+    output_height = board_size + top_margin
+
+    destination_points = np.array([
+        [margin, top_margin],
+        [margin + board_size - 1, top_margin],
+        [margin + board_size - 1, top_margin + board_size - 1],
+        [margin, top_margin + board_size - 1]
+    ], dtype=np.float32)
+
+    transform_matrix = cv2.getPerspectiveTransform(
+        corners.astype(np.float32),
+        destination_points
     )
 
-    board_lines = cv2.bitwise_or(horizontal, vertical)
-
-    piece_edges = cv2.bitwise_and(
-        edges,
-        cv2.bitwise_not(board_lines)
+    corrected_board = cv2.warpPerspective(
+        image,
+        transform_matrix,
+        (output_width, output_height)
     )
 
-    brightness = np.mean(gray)
-
-    h, w = gray.shape
-
-    center_gray = gray[
-        int(h * 0.15):int(h * 0.85),
-        int(w * 0.15):int(w * 0.85)
-    ]
-
-    outer_mask = np.ones((h, w), dtype=np.uint8)
-    outer_mask[
-        int(h * 0.15):int(h * 0.85),
-        int(w * 0.15):int(w * 0.85)
-    ] = 0
-
-    outer_gray = gray[outer_mask > 0]
-
-    center_mean = np.mean(center_gray)
-    outer_mean = np.mean(outer_gray)
-
-    center_difference = abs(center_mean - outer_mean)
-
-    center_edges = piece_edges[
-        int(h * 0.15):int(h * 0.85),
-        int(w * 0.15):int(w * 0.85)
-    ]
-
-    center_edge_score = np.mean(center_edges > 0)
-
-    binary = (piece_edges > 0).astype(np.uint8)
-
-    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
-        binary,
-        connectivity=8
+    cv2.rectangle(
+        corrected_board,
+        (margin, top_margin),
+        (margin + board_size - 1, top_margin + board_size - 1),
+        (0, 0, 255),
+        2
     )
 
-    compact_score = 0
-
-    for i in range(1, num_labels):
-        area = stats[i, cv2.CC_STAT_AREA]
-
-        if area < 5:
-            continue
-
-        width = stats[i, cv2.CC_STAT_WIDTH]
-        height = stats[i, cv2.CC_STAT_HEIGHT]
-
-        bbox_area = width * height
-        fill_ratio = area / max(bbox_area, 1)
-
-        if fill_ratio > 0.15:
-            compact_score += area
-
-    compact_score /= (w * h)
-
-    return {
-        "brightness": brightness,
-        "compact_score": compact_score,
-        "center_edge_score": center_edge_score,
-        "center_difference": center_difference
-    }
-
-def is_occupied(score, parity, light_brightness=254, dark_brightness=176):
-    expected_brightness = light_brightness if parity == 0 else dark_brightness
-    brightness_difference = abs(score["brightness"] - expected_brightness)
-
-    if brightness_difference > 35:
-        return True
-
-    if parity == 1:
-        if score["compact_score"] > 0.04 and score["center_edge_score"] > 0.15:
-            return True
-
-        if score["compact_score"] > 0.07:
-            return True
-
-    else:
-        if score["compact_score"] > 0.02 and score["center_difference"] > 8:
-            return True
-
-    return False
-    
-def find_occupied_squares(squares, light_brightness=254, dark_brightness=176):
-    scores = [square_occupancy(square) for square in squares]
-
-    occupancy = []
-
-    files = "abcdefgh"
-    ranks = "87654321"
-
-    for i, score in enumerate(scores):
-        row = i // 8
-        col = i % 8
-        parity = (row + col) % 2
-
-        name = files[col] + ranks[row]
-
-        occupied = is_occupied(
-            score,
-            parity,
-            light_brightness,
-            dark_brightness
-        )
-
-        occupancy.append(occupied)
-
-        brightness_difference = abs(
-            score["brightness"] -
-            (light_brightness if parity == 0 else dark_brightness)
-        )
-
-        # Used for tuning the piece detection
-        # print("Name:", name)
-        # print("Brightness Difference:", brightness_difference)
-        # print("Compact:", score["compact_score"])
-        # print("Center Edge:", score["center_edge_score"])
-        # print("Center Difference:", score["center_difference"])
-        # print("Occupied:", occupied)
-        # print("--------------------------")
-
-    return occupancy
+    return corrected_board
